@@ -53,7 +53,8 @@ def build_parser() -> argparse.ArgumentParser:
         "-o", "--output", help="where to write the .ics (default: next to the input)"
     )
     parser.add_argument(
-        "-s", "--sheet", help="worksheet name or 0-based index (default: the first one)"
+        "-s", "--sheet", help="worksheet name or 0-based index (default: the tab open when the file "
+        "was saved, or the first tab with events if that one has none)"
     )
     parser.add_argument(
         "-n", "--name", help="calendar name shown by the calendar app"

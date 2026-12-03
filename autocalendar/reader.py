@@ -252,6 +252,52 @@ def split_people(text: str) -> list[str]:
     return [p for p in parts if p]
 
 
+@dataclass
+class SheetInfo:
+    name: str
+    active: bool  # the tab Excel had open when the file was saved
+    usable: bool  # has a header row with a subject/title and a date column
+
+
+def list_sheets(path) -> list[SheetInfo]:
+    """The workbook's tabs, for choosing one. Empty for CSV (one table only).
+
+    A workbook can hold one tab per course run (the Placeholder Master does), plus
+    helper tabs such as a holiday list, so the active tab is not always the one
+    to convert.
+    """
+    path = Path(path)
+    if path.suffix.lower() not in (".xlsx", ".xlsm"):
+        return []
+    from openpyxl import load_workbook
+
+    book = load_workbook(path, data_only=True, read_only=True)
+    try:
+        active = book.active.title if book.active is not None else None
+        sheets = []
+        for worksheet in book.worksheets:
+            head = [list(row) for row in worksheet.iter_rows(max_row=15, values_only=True)]
+            usable = False
+            if head:
+                columns, _, _ = map_columns(head[find_header_row(head)])
+                usable = {"title", "date"} <= set(columns)
+            sheets.append(SheetInfo(worksheet.title, worksheet.title == active, usable))
+        return sheets
+    finally:
+        book.close()
+
+
+def default_sheet(sheets: Sequence[SheetInfo]) -> str | None:
+    """The active tab if it holds events, else the first tab that does."""
+    for info in sheets:
+        if info.active and info.usable:
+            return info.name
+    for info in sheets:
+        if info.usable:
+            return info.name
+    return None
+
+
 def load_rows(path: Path, sheet: str | int | None = None) -> tuple[list[list], str]:
     """Return the raw grid of cells, plus a name for what was read."""
     suffix = path.suffix.lower()
@@ -481,6 +527,8 @@ def read_events(
 ) -> ReadResult:
     """Read a spreadsheet into events, collecting problems as it goes."""
     path = Path(path)
+    if sheet is None:
+        sheet = default_sheet(list_sheets(path))
     rows, sheet_name = load_rows(path, sheet)
     result = ReadResult(sheet=sheet_name)
     if not rows:

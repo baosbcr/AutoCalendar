@@ -46,7 +46,7 @@
   #status.error { color: var(--bad); font-weight: 600; }
   .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-top: 16px; }
   label.field { flex: 1 1 260px; font-size: .9rem; color: var(--muted); }
-  label.field input { display: block; width: 100%; margin-top: 4px; padding: 9px 10px; font: inherit; color: var(--text);
+  label.field input, label.field select { display: block; width: 100%; margin-top: 4px; padding: 9px 10px; font: inherit; color: var(--text);
     background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
   button { font: inherit; font-weight: 600; padding: 10px 18px; border-radius: 8px; border: 1px solid var(--accent); cursor: pointer;
     background: var(--accent); color: var(--accent-text); }
@@ -119,6 +119,9 @@
     <div class="card">
       <div class="summary" id="summary"></div>
       <div class="row">
+        <label class="field" id="sheet-field" hidden>Sheet (the workbook has one tab per run)
+          <select id="sheet"></select>
+        </label>
         <label class="field">Calendar name
           <input id="calname" type="text">
         </label>
@@ -189,18 +192,21 @@ const GLUE = `
 import base64, io, json, sys
 sys.path.insert(0, "/app")
 from autocalendar import __version__, read_events, build_calendar
+from autocalendar.reader import list_sheets
 from autocalendar.cli import FIELD_LABELS
 from autocalendar.sheet_export import apply_fields, to_fields, write_outlook_sheet
 
 _events = []
 
-def convert(path):
+def convert(path, sheet=None):
     global _events
-    result = read_events(path)
+    sheets = list_sheets(path)
+    result = read_events(path, sheet=sheet or None)
     _events = result.events
     return json.dumps({
         "version": __version__,
         "sheet": result.sheet,
+        "sheets": [{"name": s.name, "usable": s.usable} for s in sheets],
         "header_row": result.header_row,
         "mapping": [[FIELD_LABELS.get(k, k), v] for k, v in result.mapping.items()],
         "extra": result.extra_columns,
@@ -256,7 +262,7 @@ function setStatus(text, error = false) {
   $("status").className = error ? "error" : "";
 }
 
-async function convertFile(file) {
+async function convertFile(file, sheet = null) {
   setStatus(`Reading ${file.name}…`);
   const py = await ready;
   const path = "/tmp/" + file.name.replace(/[\\/]/g, "_");
@@ -264,14 +270,14 @@ async function convertFile(file) {
   const stem = file.name.replace(/\.[^.]+$/, "");
   let data;
   try {
-    data = JSON.parse(py.globals.get("convert")(path));
+    data = JSON.parse(py.globals.get("convert")(path, sheet));
   } catch (err) {
     setStatus("Could not read the file: " + String(err.message || err).split("\n").filter(Boolean).pop(), true);
     return null;
   } finally {
     py.FS.unlink(path);
   }
-  current = { stem, data, rows: data.events.map((fields) => ({ fields: { ...fields }, original: fields, selected: true, inputs: [] })) };
+  current = { file, stem, data, rows: data.events.map((fields) => ({ fields: { ...fields }, original: fields, selected: true, inputs: [] })) };
   render();
   return data;
 }
@@ -280,7 +286,14 @@ window.convertFile = convertFile;  // handy for testing from the console
 function render() {
   const d = current.data;
   $("result").hidden = false;
-  $("calname").value = current.stem.replace(/_/g, " ").trim();
+  const usable = d.sheets.filter((s) => s.usable);
+  const picker = $("sheet");
+  picker.innerHTML = "";
+  for (const s of usable) picker.append(new Option(s.name, s.name));
+  picker.value = d.sheet;
+  $("sheet-field").hidden = usable.length < 2;
+  const name = current.stem.replace(/_/g, " ").trim();
+  $("calname").value = usable.length < 2 ? name : `${name} - ${d.sheet}`;
 
   const list = $("problems");
   list.innerHTML = "";
@@ -473,6 +486,7 @@ $("search").addEventListener("input", applyFilters);
 $("tag-filter").addEventListener("change", applyFilters);
 $("clear-filters").addEventListener("click", () => { $("search").value = ""; $("tag-filter").value = ""; applyFilters(); });
 $("allow-edit").addEventListener("change", setEditing);
+$("sheet").addEventListener("change", (e) => { if (current) convertFile(current.file, e.target.value); });
 setEditing();
 $("file").addEventListener("change", (e) => { if (e.target.files[0]) convertFile(e.target.files[0]); });
 const drop = $("drop");

@@ -36,7 +36,9 @@ from autocalendar.sync import (  # noqa: E402
     compare,
 )
 from autocalendar.reader import (  # noqa: E402
+    default_sheet,
     find_header_row,
+    list_sheets,
     normalise,
     read_events,
     split_people,
@@ -977,3 +979,53 @@ class TestEditAndExport(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SheetChoiceTests(unittest.TestCase):
+    """A workbook with one tab per course run plus a helper tab."""
+
+    def make(self, active):
+        from openpyxl import Workbook
+
+        book = Workbook()
+        jan = book.active
+        jan.title = "Jan 27"
+        jan.append(["Subject", "Start Date", "Start Time", "End Time"])
+        jan.append(["January session", dt.date(2027, 1, 4), "09:00", "10:00"])
+        june = book.create_sheet("June 27")
+        june.append(["Subject", "Start Date", "Start Time", "End Time"])
+        june.append(["June session", dt.date(2027, 6, 4), "09:00", "10:00"])
+        holidays = book.create_sheet("Holidays")
+        holidays.append(["Date", "Holiday"])
+        holidays.append([dt.date(2027, 6, 5), "Constitution Day"])
+        book.active = book.sheetnames.index(active)
+        handle = tempfile.NamedTemporaryFile(suffix=".xlsx", delete=False)
+        handle.close()
+        book.save(handle.name)
+        self.addCleanup(Path(handle.name).unlink)
+        return Path(handle.name)
+
+    def test_lists_tabs_and_which_hold_events(self):
+        sheets = list_sheets(self.make("June 27"))
+        self.assertEqual([(s.name, s.active, s.usable) for s in sheets], [
+            ("Jan 27", False, True), ("June 27", True, True), ("Holidays", False, False),
+        ])
+
+    def test_reads_the_active_tab_by_default(self):
+        result = read_events(self.make("June 27"))
+        self.assertEqual(result.sheet, "June 27")
+        self.assertEqual([e.title for e in result.events], ["June session"])
+
+    def test_helper_tab_left_active_falls_back_to_first_run(self):
+        path = self.make("Holidays")
+        self.assertEqual(default_sheet(list_sheets(path)), "Jan 27")
+        self.assertEqual(read_events(path).sheet, "Jan 27")
+
+    def test_a_chosen_tab_wins(self):
+        result = read_events(self.make("June 27"), sheet="Jan 27")
+        self.assertEqual([e.title for e in result.events], ["January session"])
+
+    def test_csv_has_no_tabs(self):
+        path = write_csv("Subject,Date\nX,2027-01-04\n")
+        self.addCleanup(path.unlink)
+        self.assertEqual(list_sheets(path), [])
